@@ -5,9 +5,15 @@ import Foundation
 /// alteração; inserções e remoções também valem uma cada.
 public enum TextChangeCounter {
     public static func count(from original: String, to revised: String) -> Int {
-        let originalTokens = TextTokenizer.tokens(in: original).map(\.text)
-        let revisedTokens = TextTokenizer.tokens(in: revised).map(\.text)
+        wordDistance(
+            TextTokenizer.tokens(in: original).map(\.text),
+            TextTokenizer.tokens(in: revised).map(\.text)
+        )
+    }
 
+    /// Distância de edição entre duas sequências de palavras: quantas trocas,
+    /// inserções e remoções levam de uma à outra.
+    public static func wordDistance(_ originalTokens: [String], _ revisedTokens: [String]) -> Int {
         guard originalTokens != revisedTokens else { return 0 }
 
         // Trechos iguais nas duas bordas não afetam a distância. Retirá-los

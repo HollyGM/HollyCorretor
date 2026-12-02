@@ -265,7 +265,11 @@ final class SelectionWatcher {
     nonisolated private static func probeRightClick(at location: CGPoint) -> RightClickProbe {
         let timeout: Float = 0.3
         let systemWide = AXUIElementCreateSystemWide()
+        // Definir o prazo no objeto do sistema muda o prazo global do processo.
+        // Sem restaurá-lo, toda escrita posterior (inclusive a do resultado no
+        // documento) herdaria 0,3 s e falharia em editores lentos como o Word.
         AXUIElementSetMessagingTimeout(systemWide, timeout)
+        defer { AXUIElementSetMessagingTimeout(systemWide, 0) }
 
         var under: AXUIElement?
         AXUIElementCopyElementAtPosition(systemWide, Float(location.x), Float(location.y), &under)
@@ -329,6 +333,9 @@ final class SelectionWatcher {
                 scheduleCheck(trigger: .rightClick, at: location, probe: probe)
             }
         case .scrollWheel:
+            // Rolar sobre o próprio painel (ou um toque no Magic Mouse) não
+            // pode fechá-lo enquanto a pessoa escreve a instrução.
+            guard !isOnOwnInterface(location) else { return }
             pending?.cancel()
             vigil?.cancel()
             onHide?()
@@ -550,21 +557,6 @@ final class SelectionWatcher {
             let focused,
             CFGetTypeID(focused) == AXUIElementGetTypeID() else { return nil }
         return (focused as! AXUIElement)
-    }
-
-    /// O elemento sob um ponto da tela, em coordenadas do Quartz (origem no
-    /// topo), que é como o evento as entrega.
-    private func elementAtPosition(_ location: CGPoint) -> AXUIElement? {
-        let systemWide = AXUIElementCreateSystemWide()
-        AXUIElementSetMessagingTimeout(systemWide, probeTimeout)
-        var element: AXUIElement?
-        guard AXUIElementCopyElementAtPosition(
-            systemWide,
-            Float(location.x),
-            Float(location.y),
-            &element
-        ) == .success else { return nil }
-        return element
     }
 
     private func parent(of element: AXUIElement) -> AXUIElement? {

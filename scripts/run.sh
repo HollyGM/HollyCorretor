@@ -62,21 +62,28 @@ if [[ -d "$INSTALLED" ]]; then
     mv "$INSTALLED" "$PREVIOUS_APP"
     mv "$STAGED_APP" "$INSTALLED"
     /usr/bin/codesign --verify --strict "$INSTALLED"
+    # A cópia nova está no lugar e conferida: daqui em diante, uma falha num
+    # passo acessório (registro, menu Serviços, abertura) não pode desfazer a
+    # instalação e reabrir a versão antiga.
+    PREVIOUS_APP=""
     "$LSREGISTER" -u "$APP_PATH" || true
     APP_PATH="$INSTALLED"
 fi
 
 echo "Registrando o aplicativo no macOS..."
-"$LSREGISTER" -f "$APP_PATH"
+"$LSREGISTER" -f "$APP_PATH" || true
 
 echo "Atualizando o menu Serviços..."
-/System/Library/CoreServices/pbs -update
+/System/Library/CoreServices/pbs -update || true
 
 echo "Abrindo o HollyCorretor..."
 open "$APP_PATH"
 
 # Depois de instalar e abrir, descarta a cópia de dist/ para não haver dois
 # aplicativos com o mesmo identificador concorrendo no LaunchServices.
+# A pasta dist/ só existe para a compilação; vazia, ela também sai.
 if [[ "$APP_PATH" == "$INSTALLED" ]]; then
-    rm -rf "$ROOT_DIR/dist/HollyCorretor.app"
+    rm -rf "$ROOT_DIR/dist/HollyCorretor.app" || true
+    rm -f "$ROOT_DIR/dist/.DS_Store"
+    rmdir "$ROOT_DIR/dist" 2>/dev/null || true
 fi

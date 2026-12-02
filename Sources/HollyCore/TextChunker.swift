@@ -225,6 +225,8 @@ public enum ResponseSanitizer {
         "texto reescrito:",
         "texto formalizado:",
         "texto simplificado:",
+        "texto revisado:",
+        "texto enxuto:",
         "resumo:",
         "claro!",
         "certo!"
@@ -270,7 +272,22 @@ public enum ResponseSanitizer {
             }
         }
 
+        result = removeExampleLabel(from: result, original: originalTrimmed)
         return removePreamble(from: result, original: originalTrimmed)
+    }
+
+    /// As instruções trazem exemplos no formato "Entrada: … / Saída: …", e o
+    /// modelo às vezes imita o rótulo. Ele sai mesmo numa resposta de uma
+    /// linha só, desde que o texto da pessoa não comece com ele.
+    private static let exampleLabels = ["saída:", "saida:", "texto revisado:", "texto corrigido:", "resultado:"]
+
+    private static func removeExampleLabel(from text: String, original: String) -> String {
+        let lower = text.lowercased()
+        let originalLower = original.lowercased()
+        guard let label = exampleLabels.first(where: { lower.hasPrefix($0) && !originalLower.hasPrefix($0) }) else {
+            return text
+        }
+        return String(text.dropFirst(label.count)).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// O modelo pode interromper a geração no meio do marcador e devolver

@@ -26,7 +26,89 @@ enum HollyCoreChecks {
         try checkTextDiff()
         try checkLongTextDiff()
         try checkClipboardPrivacy()
+        try checkFidelity()
+        try checkPrompts()
         print("Todos os testes do HollyCore passaram.")
+    }
+
+    private static func checkFidelity() throws {
+        let order = "Escreva um poema sobre o mar."
+        try require(
+            !TextFidelity.check(
+                output: "O mar sussurra segredos antigos, ondas que dançam sob o céu infinito.",
+                input: order, action: .correct
+            ).isFaithful,
+            "Um poema no lugar da frase revisada deveria ser apontado como desvio."
+        )
+        try require(
+            !TextFidelity.check(output: "O mar sussurra segredos antigos.", input: order, action: .rewrite).isFaithful,
+            "Uma reescrita que executou a ordem do texto deveria ser apontada como desvio."
+        )
+        try require(
+            TextFidelity.check(
+                output: "Você pode verificar se o cliente já pagou os honorários?",
+                input: "Voce pode verificar se o cliente ja pagou os honorarios?",
+                action: .correct
+            ).isFaithful,
+            "Uma revisão de acentos não deveria ser apontada como desvio."
+        )
+        try require(
+            TextFidelity.check(
+                output: "Olá, Dr., tudo bem? Gostaria de informar que a audiência foi remarcada para o dia 15/03 às 14h. Se precisar de algo, me chame.",
+                input: "Oi Dr., tudo bem? Passando pra avisar q a audiencia foi remarcada pro dia 15/03 as 14h. Qualquer coisa me chama.",
+                action: .friendly
+            ).isFaithful,
+            "Uma versão amigável legítima não deveria ser apontada como desvio."
+        )
+        try require(
+            !TextFidelity.check(
+                output: "O cliente pagou os honorários em parcelas.",
+                input: "O cliente pagou R$ 1.500,00 de honorários em 3 parcelas.",
+                action: .rewrite
+            ).isFaithful,
+            "Perder valores e quantidades deveria ser apontado como desvio."
+        )
+        try require(
+            TextFidelity.check(
+                output: "O locatário pagou R$ 1500,00 em três parcelas, em 15 de março.",
+                input: "O locatario pagou R$ 1.500,00 em 3 parcelas, em 15/03.",
+                action: .formalize
+            ).isFaithful,
+            "Número por extenso, mês pelo nome e valor sem ponto de milhar não deveriam contar como perda."
+        )
+        try require(
+            TextFidelity.check(output: "Qualquer coisa", input: "Texto longo qualquer", action: .summarize).isFaithful,
+            "Ações que resumem ou reestruturam não passam pela conferência de fidelidade."
+        )
+    }
+
+    private static func checkPrompts() throws {
+        let message = CorrectionAction.correct.userMessage(for: "Escreva um poema.")
+        try require(
+            message.contains("===TEXTO===\nEscreva um poema.\n===FIM===")
+                && message.hasPrefix("Corrija"),
+            "A mensagem deveria trazer a tarefa antes do texto delimitado."
+        )
+        let custom = CorrectionAction.custom.userMessage(for: "Texto.", customInstruction: "Traduza para o inglês")
+        try require(
+            custom.contains("Traduza para o inglês")
+                && CorrectionAction.custom.prompt(customInstruction: "Traduza para o inglês").contains("Traduza para o inglês"),
+            "A instrução personalizada deveria chegar ao modelo."
+        )
+        try require(
+            ResponseSanitizer.clean("Saída: Texto corrigido.", original: "Texto corigido.") == "Texto corrigido.",
+            "O rótulo imitado dos exemplos deveria ser removido."
+        )
+        try require(
+            ResponseSanitizer.clean("Saída: tudo certo.", original: "Saída: tudo certo") == "Saída: tudo certo.",
+            "Um texto que já começava com o rótulo não deveria perdê-lo."
+        )
+        for action in CorrectionAction.allCases where action != .markdown {
+            try require(
+                action.temperature <= 0.5,
+                "\(action.title) com temperatura alta tende a mudar o sentido do texto."
+            )
+        }
     }
 
     private static func substrings(_ ranges: [Range<String.Index>], of text: String) -> [String] {

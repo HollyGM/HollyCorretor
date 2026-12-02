@@ -12,6 +12,7 @@ final class PreviewViewController: NSViewController, NSTextViewDelegate {
 
     private let originalText: String
     private let headerTitle: String
+    private let symbolName: String
     private let resultCaption: String
     private let highlightsChanges: Bool
     private let onConfirm: (String) -> Void
@@ -21,6 +22,8 @@ final class PreviewViewController: NSViewController, NSTextViewDelegate {
     private var originalTextView: NSTextView!
     private var resultTextView: NSTextView!
     private var noteLabel: NSTextField!
+    private var warningBanner: NSView!
+    private var warningLabel: NSTextField!
     private var spinner: NSProgressIndicator!
     private var copyButton: NSButton!
     private var confirmButton: NSButton!
@@ -36,6 +39,7 @@ final class PreviewViewController: NSViewController, NSTextViewDelegate {
     init(
         originalText: String,
         title: String,
+        symbolName: String,
         resultCaption: String,
         highlightsChanges: Bool,
         onConfirm: @escaping (String) -> Void,
@@ -44,6 +48,7 @@ final class PreviewViewController: NSViewController, NSTextViewDelegate {
     ) {
         self.originalText = originalText
         self.headerTitle = title
+        self.symbolName = symbolName
         self.resultCaption = resultCaption
         self.highlightsChanges = highlightsChanges
         self.onConfirm = onConfirm
@@ -60,8 +65,14 @@ final class PreviewViewController: NSViewController, NSTextViewDelegate {
 
         // MARK: Cabeçalho
         let titleLabel = NSTextField(labelWithString: headerTitle)
-        titleLabel.font = .preferredFont(forTextStyle: .headline)
+        titleLabel.font = .systemFont(ofSize: 15, weight: .semibold)
         titleLabel.setContentHuggingPriority(.defaultHigh, for: .horizontal)
+
+        let iconView = NSImageView()
+        iconView.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)
+        iconView.symbolConfiguration = .init(pointSize: 15, weight: .semibold)
+        iconView.contentTintColor = .controlAccentColor
+        iconView.setContentHuggingPriority(.defaultHigh, for: .horizontal)
 
         spinner = NSProgressIndicator()
         spinner.style = .spinning
@@ -85,7 +96,7 @@ final class PreviewViewController: NSViewController, NSTextViewDelegate {
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
         spacer.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        let headerStack = NSStackView(views: [titleLabel, spinner, spacer, closeButton])
+        let headerStack = NSStackView(views: [iconView, titleLabel, spinner, spacer, closeButton])
         headerStack.orientation = .horizontal
         headerStack.alignment = .centerY
         headerStack.spacing = 8
@@ -106,6 +117,29 @@ final class PreviewViewController: NSViewController, NSTextViewDelegate {
         resultView.allowsUndo = true
         resultView.delegate = self
         resultTextView = resultView
+
+        // MARK: Aviso de fidelidade
+        warningLabel = NSTextField(wrappingLabelWithString: "")
+        warningLabel.font = .systemFont(ofSize: 12, weight: .medium)
+        warningLabel.textColor = .labelColor
+        warningLabel.maximumNumberOfLines = 2
+        let warningIcon = NSImageView()
+        warningIcon.image = NSImage(
+            systemSymbolName: "exclamationmark.triangle.fill",
+            accessibilityDescription: "Atenção"
+        )
+        warningIcon.contentTintColor = .systemOrange
+        warningIcon.setContentHuggingPriority(.required, for: .horizontal)
+        let warningStack = NSStackView(views: [warningIcon, warningLabel])
+        warningStack.orientation = .horizontal
+        warningStack.alignment = .centerY
+        warningStack.spacing = 6
+        warningStack.edgeInsets = NSEdgeInsets(top: 6, left: 8, bottom: 6, right: 8)
+        warningStack.wantsLayer = true
+        warningStack.layer?.cornerRadius = 8
+        warningStack.layer?.backgroundColor = NSColor.systemOrange.withAlphaComponent(0.16).cgColor
+        warningStack.isHidden = true
+        warningBanner = warningStack
 
         // MARK: Rodapé
         noteLabel = NSTextField(labelWithString: "Gerando com a Apple Intelligence…")
@@ -130,6 +164,7 @@ final class PreviewViewController: NSViewController, NSTextViewDelegate {
         confirmButton.keyEquivalentModifierMask = [.command]
         confirmButton.toolTip = "Substitui o texto selecionado no documento pelo resultado (⌘↩)."
         confirmButton.isEnabled = false
+        confirmButton.bezelColor = .controlAccentColor
 
         let footerStack = NSStackView(views: [noteLabel, cancelButton, copyButton, confirmButton])
         footerStack.orientation = .horizontal
@@ -137,7 +172,7 @@ final class PreviewViewController: NSViewController, NSTextViewDelegate {
         footerStack.spacing = 8
 
         // MARK: Layout
-        for view in [headerStack, originalCaption, originalScroll, resultCaptionLabel, resultScroll, footerStack] {
+        for view in [headerStack, originalCaption, originalScroll, resultCaptionLabel, resultScroll, warningStack, footerStack] {
             view.translatesAutoresizingMaskIntoConstraints = false
             container.addSubview(view)
         }
@@ -171,7 +206,11 @@ final class PreviewViewController: NSViewController, NSTextViewDelegate {
             resultScroll.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 16),
             resultScroll.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -16),
             resultScroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 80),
-            resultScroll.bottomAnchor.constraint(equalTo: footerStack.topAnchor, constant: -12),
+            resultScroll.bottomAnchor.constraint(equalTo: warningStack.topAnchor, constant: -8),
+
+            warningStack.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 16),
+            warningStack.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -16),
+            warningStack.bottomAnchor.constraint(equalTo: footerStack.topAnchor, constant: -8),
 
             footerStack.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 16),
             footerStack.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -16),
@@ -194,15 +233,22 @@ final class PreviewViewController: NSViewController, NSTextViewDelegate {
     /// ainda está chegando faria a próxima atualização apagar a edição.
     private func makeTextArea() -> (NSScrollView, NSTextView) {
         let scrollView = NSTextView.scrollableTextView()
-        scrollView.borderType = .bezelBorder
+        // Cantos arredondados e borda fina, no lugar do chanfro antigo.
+        scrollView.borderType = .noBorder
         scrollView.hasVerticalScroller = true
+        scrollView.autohidesScrollers = true
+        scrollView.wantsLayer = true
+        scrollView.layer?.cornerRadius = 8
+        scrollView.layer?.borderWidth = 1
+        scrollView.layer?.borderColor = NSColor.separatorColor.cgColor
+        scrollView.layer?.masksToBounds = true
         guard let textView = scrollView.documentView as? NSTextView else {
             preconditionFailure("A visualização de texto não foi criada pelo AppKit")
         }
         textView.isRichText = false
         textView.isEditable = false
         textView.isSelectable = true
-        textView.textContainerInset = NSSize(width: 6, height: 8)
+        textView.textContainerInset = NSSize(width: 8, height: 10)
         textView.isAutomaticQuoteSubstitutionEnabled = false
         textView.isAutomaticDashSubstitutionEnabled = false
         // A correção automática do sistema mexeria no texto que a pessoa está
@@ -213,6 +259,14 @@ final class PreviewViewController: NSViewController, NSTextViewDelegate {
     }
 
     // MARK: - Geração
+
+    /// O resultado pode ter mudado o sentido do original. O aviso fica visível
+    /// até a janela fechar; a decisão continua com a pessoa.
+    func showWarning(_ message: String) {
+        guard isViewLoaded else { return }
+        warningLabel.stringValue = message
+        warningBanner.isHidden = false
+    }
 
     /// Substitui o conteúdo pelo texto acumulado até agora e acompanha o fim
     /// do texto, para a pessoa ver o que está sendo escrito.
