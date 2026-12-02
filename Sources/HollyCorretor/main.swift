@@ -159,6 +159,22 @@ final class HollyCorretorApp: NSObject, NSApplicationDelegate, NSMenuDelegate, N
     private var previewPanel: PreviewPanel?
     private var isProcessing = false
     private var currentTask: Task<Void, Never>?
+    /// Devolução da área de transferência agendada depois de um ⌘V. Precisa
+    /// ser feita antes de qualquer nova cópia de segurança: sem isso, uma
+    /// segunda ação logo em seguida guardaria o resultado anterior como se
+    /// fosse o conteúdo da pessoa, e o conteúdo original se perderia.
+    /// Painel de salvar do Markdown, enquanto aberto. Ele mantém a operação
+    /// em andamento; guardá-lo permite trazê-lo de volta quando ficou atrás
+    /// de outras janelas, em vez de recusar toda nova ação sem explicação.
+    private var markdownSavePanel: NSSavePanel?
+    private var pendingClipboardRestore: (task: Task<Void, Never>, restore: () -> Void)?
+
+    private func flushPendingClipboardRestore() {
+        guard let pending = pendingClipboardRestore else { return }
+        pendingClipboardRestore = nil
+        pending.task.cancel()
+        pending.restore()
+    }
     private var selectionWatcher: SelectionWatcher?
     private var selectionPill: SelectionPill?
     private var actionPanelWindow: FloatingPanel?
@@ -608,8 +624,12 @@ final class HollyCorretorApp: NSObject, NSApplicationDelegate, NSMenuDelegate, N
     /// `hollycorretor://`, quem abriu o endereço pode estar na frente.
     private func handle(
         action: CorrectionAction,
-        targetApp: NSRunningApplication? = NSWorkspace.shared.frontmostApplication
+        targetApp: NSRunningApplication? = nil
     ) {
+        // Com as Preferências ou o Histórico na frente, o app da frente é o
+        // próprio HollyCorretor: a ação leria o campo dele ou mandaria ⌘C a si
+        // mesmo. Nesse caso vale o último aplicativo usado antes dele.
+        let targetApp = targetApp ?? defaultTargetApp()
         logger.info("Ação pedida: \(action.title, privacy: .public)")
         Task {
             do throws(ActionStartFailure) {
@@ -731,6 +751,7 @@ final class HollyCorretorApp: NSObject, NSApplicationDelegate, NSMenuDelegate, N
         let fallbackRange = fallbackElement.flatMap { selectedTextRange(of: $0) }
         let fallbackAnchor = fallbackElement.flatMap { selectionRect(of: $0) } ?? cursorAnchor()
 
+        flushPendingClipboardRestore()
         let snapshot = ClipboardSnapshot()
         await waitForModifiersReleased()
         let pasteboard = NSPasteboard.general
@@ -760,6 +781,17 @@ final class HollyCorretorApp: NSObject, NSApplicationDelegate, NSMenuDelegate, N
             clipboardChangeCount: pasteboard.changeCount
         )
         return (selection, snapshot)
+    }
+
+    /// Aplicativo da frente para atalhos e menu da barra, trocando o próprio
+    /// HollyCorretor pelo último aplicativo externo usado.
+    private func defaultTargetApp() -> NSRunningApplication? {
+        let front = NSWorkspace.shared.frontmostApplication
+        if let front, front.bundleIdentifier != Bundle.main.bundleIdentifier {
+            return front
+        }
+        if let last = lastExternalApp, !last.isTerminated { return last }
+        return front
     }
 
     /// Aplicativo cuja seleção a Siri ou o Atalhos devem usar: o da frente,
@@ -1126,9 +1158,11 @@ final class HollyCorretorApp: NSObject, NSApplicationDelegate, NSMenuDelegate, N
         savePanel.canCreateDirectories = true
 
         NSApp.activate()
+        markdownSavePanel = savePanel
         savePanel.begin { [weak self] response in
             guard let self else { return }
             defer {
+                self.markdownSavePanel = nil
                 self.isProcessing = false
                 self.updateStatusIcon(processing: false)
                 clipboardSnapshot?.restoreIfUnchanged(
@@ -1217,6 +1251,9 @@ final class HollyCorretorApp: NSObject, NSApplicationDelegate, NSMenuDelegate, N
                     switch update {
                     case .partial(let text):
                         preview.updateStreamingText(text)
+                    case .warning(let message):
+                        self.logger.notice("Resultado possivelmente infiel: \(message, privacy: .public)")
+                        preview.showWarning(message)
                     case .finished(let text):
                         finalText = text
                     }
@@ -1271,6 +1308,7 @@ final class HollyCorretorApp: NSObject, NSApplicationDelegate, NSMenuDelegate, N
         let controller = PreviewViewController(
             originalText: selection.text,
             title: action.title,
+            symbolName: action.symbolName,
             resultCaption: action.resultCaption,
             highlightsChanges: action.highlightsChanges,
             onConfirm: { [weak self] finalText in
@@ -1373,6 +1411,11 @@ final class HollyCorretorApp: NSObject, NSApplicationDelegate, NSMenuDelegate, N
             panel.makeKeyAndOrderFront(nil)
             return
         }
+        if let panel = markdownSavePanel {
+            NSApp.activate(ignoringOtherApps: true)
+            panel.makeKeyAndOrderFront(nil)
+            return
+        }
         guard alertIfNothingVisible else { return }
         showAlert(
             title: ActionStartFailure.busy.title,
@@ -1395,13 +1438,22 @@ final class HollyCorretorApp: NSObject, NSApplicationDelegate, NSMenuDelegate, N
             return false
         }
 
-        guard let targetApp else {
-            clipboardSnapshot?.restoreIfUnchanged(
-                since: selection.clipboardChangeCount
-            )
+        // A prévia já fechou quando a colagem falha: o resultado — às vezes
+        // editado à mão — só sobrevive se ficar na área de transferência.
+        func guardarResultado(title: String, message: String) -> Bool {
+            if NSPasteboard.general.string(forType: .string) != finalText {
+                writeTextForPasting(finalText)
+            }
             return recusar(
+                title: title,
+                message: message + " O resultado está na área de transferência: use ⌘V para colá-lo."
+            )
+        }
+
+        guard let targetApp else {
+            return guardarResultado(
                 title: "Aplicativo de destino não encontrado",
-                message: "Copie o resultado pela prévia e cole-o manualmente."
+                message: "O aplicativo em que o texto estava não está mais aberto."
             )
         }
 
@@ -1409,10 +1461,9 @@ final class HollyCorretorApp: NSObject, NSApplicationDelegate, NSMenuDelegate, N
         targetApp.activate()
 
         guard await waitForAppActive(targetApp, maxAttempts: 30) else {
-            clipboardSnapshot?.restoreIfUnchanged(since: selection.clipboardChangeCount)
-            return recusar(
+            return guardarResultado(
                 title: "Não foi possível voltar ao aplicativo anterior",
-                message: "O texto não foi colado. Tente usar o botão “Copiar” na prévia."
+                message: "O texto não foi colado."
             )
         }
 
@@ -1437,10 +1488,9 @@ final class HollyCorretorApp: NSObject, NSApplicationDelegate, NSMenuDelegate, N
 
         // Retaguarda: área de transferência + ⌘V.
         guard !IsSecureEventInputEnabled() else {
-            clipboardSnapshot?.restoreIfUnchanged(since: selection.clipboardChangeCount)
-            return recusar(
+            return guardarResultado(
                 title: "Entrada protegida ativa",
-                message: "Um campo seguro está em foco e impede a colagem. Use o botão “Copiar” na prévia."
+                message: "Um campo seguro está em foco e impede a colagem."
             )
         }
 
@@ -1448,6 +1498,7 @@ final class HollyCorretorApp: NSObject, NSApplicationDelegate, NSMenuDelegate, N
         // ainda não foi tocada. A cópia de segurança é feita só agora, e não no
         // início da ação: assim o que a pessoa copiou durante o processamento é
         // o que volta depois da colagem, em vez de um conteúdo mais antigo.
+        flushPendingClipboardRestore()
         let backup = clipboardSnapshot ?? ClipboardSnapshot()
         let pasteboard = NSPasteboard.general
         guard writeTextForPasting(finalText, to: pasteboard) else {
@@ -1492,10 +1543,14 @@ final class HollyCorretorApp: NSObject, NSApplicationDelegate, NSMenuDelegate, N
         // O editor lê a área de transferência depois de receber o ⌘V. A
         // restauração espera por isso sem prender a operação: antes, o app
         // ficava ocupado por mais dois segundos e recusava o próximo atalho.
-        Task {
+        let restore = { backup.restoreIfUnchanged(since: injectionChangeCount) }
+        let task = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 2_000_000_000)
-            backup.restoreIfUnchanged(since: injectionChangeCount)
+            guard !Task.isCancelled else { return }
+            restore()
+            self?.pendingClipboardRestore = nil
         }
+        pendingClipboardRestore = (task, restore)
         return true
     }
 
@@ -1544,6 +1599,7 @@ final class HollyCorretorApp: NSObject, NSApplicationDelegate, NSMenuDelegate, N
         // Sem poder simular teclas não há releitura possível.
         guard !IsSecureEventInputEnabled() else { return false }
 
+        flushPendingClipboardRestore()
         let pasteboard = NSPasteboard.general
         let backup = ClipboardSnapshot()
 
@@ -1612,6 +1668,15 @@ final class HollyCorretorApp: NSObject, NSApplicationDelegate, NSMenuDelegate, N
     }
 
     private func refreshAIStatus() {
+        // Abrir o menu no meio de uma geração não pode trocar o ícone de
+        // "processando" pelo de pronto.
+        if currentTask != nil {
+            updateStatusIcon(processing: true)
+            let message = TextProcessor.availabilityMessage()
+            aiWarningItem?.isHidden = message == nil
+            aiWarningSeparator?.isHidden = message == nil
+            return
+        }
         let message = TextProcessor.availabilityMessage()
         let unavailable = (message != nil)
         aiWarningItem?.isHidden = !unavailable

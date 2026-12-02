@@ -2,6 +2,66 @@
 
 As alterações relevantes do HollyCorretor são registradas neste arquivo.
 
+## 0.6.0 (compilação 6) — 2026-12-02
+
+### Revisar e Reescrever não mudam mais o sentido do texto
+
+- **Causa:** o texto selecionado ia ao modelo sem a tarefa na própria
+  mensagem — só nas instruções de sistema. O modelo local da Apple, que é
+  pequeno, tratava a frase como um pedido: "Escreva um poema sobre o mar"
+  voltava como um poema, perguntas voltavam respondidas, e a temperatura de
+  0,7 da reescrita trocava termos por outros de sentido diferente
+  ("honorários" virava "taxas").
+- Cada mensagem agora diz a tarefa antes do texto delimitado e lembra que
+  ordens e perguntas do texto são conteúdo, não pedidos. As instruções de
+  cada ação foram reescritas, com exemplos justamente desse caso.
+- **Revisar** ficou conservador: corrige ortografia, acentuação,
+  concordância, regência, crase e pontuação, sem trocar palavras por
+  sinônimos nem reescrever.
+- As reescritas (Reescrever, Amigável, Profissional, Conciso, Formalizar e
+  Simplificar) preservam fatos, números, termos jurídicos e quem é quem no
+  texto. Temperaturas reduzidas (Revisar sem variação; reescritas entre 0,4 e
+  0,5).
+- **Conferência de fidelidade:** se o resultado perder números do original,
+  crescer demais ou deixar de lado as palavras-chave, o HollyCorretor tenta de
+  novo, sem variação e com a tarefa reforçada. Se ainda assim o resultado se
+  afastar, a prévia mostra um aviso em laranja — a decisão continua sendo da
+  pessoa.
+- **Resumo** deixa de devolver o próprio texto em trechos curtos, e a
+  **ação personalizada** volta a cumprir a instrução em vez de devolver o
+  texto sem mudança.
+- O rótulo "Saída:" que o modelo às vezes copia dos exemplos é removido.
+
+### Correções
+
+- Depois de qualquer clique direito, o prazo de Acessibilidade do processo
+  inteiro ficava em 0,3 s. A escrita do resultado em editores lentos (Word com
+  seleção longa) falhava e caía na colagem, com aviso falso de "Resultado
+  copiado" ou texto duplicado. O prazo global agora volta ao padrão.
+- Quando a colagem falhava depois de **Substituir** (aplicativo fechado, sem
+  voltar à frente a tempo, campo seguro em foco), o resultado — às vezes
+  editado à mão — se perdia junto com a prévia. Agora ele fica na área de
+  transferência, e o aviso diz isso.
+- Duas ações seguidas em menos de 2 s podiam trocar de vez o conteúdo da área
+  de transferência pelo resultado anterior. A devolução pendente é feita antes
+  de qualquer nova cópia.
+- Rolar a página sobre o painel de ações não o fecha mais.
+- Com o painel "Salvar como Markdown" escondido atrás de outra janela, toda
+  nova ação era recusada sem nada à vista; agora o painel é trazido de volta.
+- Atalhos e o menu da barra, usados com as Preferências ou o Histórico na
+  frente, agem no último aplicativo usado, e não no próprio HollyCorretor.
+- Abrir o menu da barra durante a geração não troca mais o ícone de
+  "processando" pelo de pronto.
+- `run.sh` não desfaz mais uma instalação bem-sucedida quando um passo
+  acessório (registro no sistema, menu Serviços) falha, e apaga a pasta
+  `dist/` vazia depois de instalar.
+
+### Prévia
+
+- Aviso em laranja quando o resultado pode ter mudado o sentido do original.
+- Ícone da ação no cabeçalho, áreas de texto com cantos arredondados e o
+  botão **Substituir** destacado na cor de destaque do sistema.
+
 ## 0.5.0 (compilação 5) — 2026-11-16
 
 ### Privacidade da área de transferência
